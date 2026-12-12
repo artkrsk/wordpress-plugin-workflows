@@ -13,7 +13,11 @@ site="http://localhost:$(jq -r '.port' .wp-env.json)"
 jar=$(mktemp)
 body=$(mktemp)
 
-# debug.log starts empty and collects everything from here on; stdout carries only the new page's ID
+# debug.log starts empty and collects everything from here on; stdout carries only the new page's ID.
+# plugin-check-action activates the plugin in the first WP-CLI call after it activates the plugins the
+# plugin requires. WP-CLI 3 loads wp-admin for `wp plugin activate`, so a required plugin that redirects
+# on its first admin load (EDD's onboarding wizard) ends that call with exit 0 before the plugin is
+# activated; that redirect is spent by now, so a plugin left inactive is activated here.
 # shellcheck disable=SC2016 # $0 belongs to the shell inside the container
 page=$(wp-env run cli -- bash -c '
   set -e
@@ -21,6 +25,7 @@ page=$(wp-env run cli -- bash -c '
   wp config set WP_DEBUG_LOG true --raw >&2
   wp config set WP_DEBUG_DISPLAY false --raw >&2
   rm -f wp-content/debug.log
+  wp plugin is-active "$0" || wp plugin activate "$0" >&2 || true
   wp plugin is-active "$0" || { echo "::error::$0 is not active in this wp-env" >&2; exit 1; }
   wp post create --post_type=page --post_status=publish --post_title="Smoke run" --porcelain
 ' "$SLUG" | tr -dc '0-9')
