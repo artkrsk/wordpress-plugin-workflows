@@ -207,8 +207,22 @@ jobs:
           HEAD_SHA: ${{ steps.trigger.outputs.head_sha }}
           README: ${{ inputs.readme_path }}
           SHIPPED: ${{ inputs.shipped_paths }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          # The checkout keeps no credentials (persist-credentials: false), so on a private
+          # repository every read from origin below would stop at "could not read Username".
+          # Hand git the job token for these reads only, through the environment, the same
+          # header actions/checkout uses; it never lands in .git/config.
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git_remote() {
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+              git "$@"
+          }
 
           skip() {
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -229,11 +243,17 @@ jobs:
             [ "${pair##*:}" = "$VERSION" ] || { echo "::error::${pair%%:*} is '${pair##*:}', expected $VERSION; refusing to tag"; exit 1; }
           done
 
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            skip "Tag $TAG already exists; nothing to do."
-          fi
+          # --exit-code: 0 = the tag exists, 2 = it does not. Anything else is a failed read,
+          # which must stop the job rather than pass for "no tag yet".
+          RC=0
+          git_remote ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || RC=$?
+          case "$RC" in
+            0) skip "Tag $TAG already exists; nothing to do." ;;
+            2) ;;
+            *) echo "::error::Could not read origin's tags (git exit $RC); refusing to tag"; exit 1 ;;
+          esac
 
-          HIGHEST=$(git ls-remote --tags --refs origin 'refs/tags/v[0-9]*' | sed 's#.*refs/tags/v##' | sort -V | tail -1)
+          HIGHEST=$(git_remote ls-remote --tags --refs origin 'refs/tags/v[0-9]*' | sed 's#.*refs/tags/v##' | sort -V | tail -1)
           if [ -n "$HIGHEST" ] && [ "$(printf '%s\n%s\n' "$HIGHEST" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
             echo "::error::$VERSION is not higher than the latest tag v$HIGHEST; refusing to tag"
             exit 1
@@ -246,7 +266,7 @@ jobs:
           # merge can leave the head commit unreachable once GitHub garbage-collects it, so fall
           # back to fetching it directly and warn (never silently skip the check) if that fails.
           if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
+            git_remote fetch --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
           fi
           if git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
             # shellcheck disable=SC2086 # SHIPPED is a deliberately unquoted space-separated path list
