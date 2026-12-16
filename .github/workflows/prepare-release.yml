@@ -81,9 +81,6 @@ on:
       ANTHROPIC_API_KEY:
         description: API key whose credits pay for Claude first; the OAuth token's plan runs it when the key is missing or refused
         required: false
-      CLAUDE_CODE_OAUTH_TOKEN_BACKUP:
-        description: No longer used; declared until every caller has stopped passing it
-        required: false
       RELEASE_BOT_PRIVATE_KEY:
         description: Private key of the release GitHub App (not needed for dry_run)
         required: false
