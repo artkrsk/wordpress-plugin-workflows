@@ -1,9 +1,10 @@
-name: Claude, with a backup account
+name: Claude, on API credits first
 description: >
-  Runs anthropics/claude-code-action with one Claude Code OAuth token and, when
-  that account is refused before Claude does anything (a subscription that
-  ended, a token that was revoked), once more with a backup token. A run that
-  failed after Claude started working is never repeated.
+  Runs Claude with an API key when one is given, so the monthly API credits of a
+  Claude plan pay for it, and on the plan itself (a Claude Code OAuth token) when
+  there is no key or the key is refused before Claude does anything (no credits
+  left, a revoked key). A run that failed after Claude started working is never
+  repeated.
 
 inputs:
   prompt:
@@ -12,47 +13,55 @@ inputs:
   claude_args:
     description: Arguments for the Claude CLI (model, turn cap, allowed tools)
     required: true
+  anthropic_api_key:
+    description: API key of the Console organization the plan's credits go to, tried first (empty = the plan only)
+    required: false
+    default: ''
   claude_code_oauth_token:
     description: Claude Code OAuth token (claude setup-token)
     required: true
-  claude_code_oauth_token_backup:
-    description: A second account's token, tried when the first is refused (empty = no backup)
-    required: false
-    default: ''
   github_token:
-    description: The GitHub token Claude gets
+    description: The GitHub token Claude gets when it runs on the plan
     required: true
 
 outputs:
   execution_file:
-    description: The execution file of the attempt that counts (the backup's when it ran)
-    value: ${{ steps.backup.outputs.execution_file || steps.first.outputs.execution_file }}
-  account:
-    description: first or backup, the account whose attempt counts
-    value: ${{ steps.refused.outputs.retry == 'true' && 'backup' || 'first' }}
+    description: The execution file of the attempt that counts (the plan's when it ran)
+    value: ${{ steps.plan.outputs.execution_file || steps.credits.outputs.execution_file }}
 
 runs:
   using: composite
   steps:
-    - name: Claude
-      id: first
+    # `claude -p` and not claude-code-action: the credits cover the first with an API key and never the second
+    # (https://support.claude.com/en/articles/17154008)
+    - name: Claude, on the API credits
+      id: credits
+      if: inputs.anthropic_api_key != ''
       continue-on-error: true
-      uses: anthropics/claude-code-action@v1
-      with:
-        claude_code_oauth_token: ${{ inputs.claude_code_oauth_token }}
-        github_token: ${{ inputs.github_token }}
-        claude_args: ${{ inputs.claude_args }}
-        prompt: ${{ inputs.prompt }}
-
-    # Refused means Claude did nothing: no execution file, or a result of one turn at most that cost nothing. Anything
-    # else is a failure of the work itself, which a second account would only repeat
-    - name: Was the account refused?
-      id: refused
-      if: steps.first.outcome == 'failure'
       shell: bash
       env:
-        EXEC_FILE: ${{ steps.first.outputs.execution_file }}
-        HAS_BACKUP: ${{ inputs.claude_code_oauth_token_backup != '' }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key }}
+        CLAUDE_ARGS: ${{ inputs.claude_args }}
+        PROMPT: ${{ inputs.prompt }}
+      run: |
+        exec_file="$RUNNER_TEMP/claude-credits-run.json"
+        curl -fsSL https://claude.ai/install.sh | bash -s stable > /dev/null
+        # xargs reads the quotes the way a shell does, without running anything
+        mapfile -d '' -t args < <(xargs printf '%s\0' <<< "$CLAUDE_ARGS")
+        # The transcript goes to a file only: the log of a public repository is public
+        printf '%s' "$PROMPT" | "$HOME/.local/bin/claude" -p "${args[@]}" --output-format stream-json --verbose > "$exec_file.lines" || true
+        echo "execution_file=$exec_file" >> "$GITHUB_OUTPUT"
+        jq -s . "$exec_file.lines" > "$exec_file"
+        jq -e 'any(.[]; .type == "result" and .subtype == "success" and .is_error == false)' "$exec_file" > /dev/null
+        echo "Paid with the API credits." >> "$GITHUB_STEP_SUMMARY"
+
+    # Refused means Claude did nothing: no execution file, or a result of one turn at most that cost nothing. Anything
+    # else is a failure of the work itself, which the plan would only repeat
+    - name: Was the key refused?
+      if: steps.credits.outcome == 'failure'
+      shell: bash
+      env:
+        EXEC_FILE: ${{ steps.credits.outputs.execution_file }}
       run: |
         refused=true
         said=''
@@ -61,27 +70,22 @@ runs:
           said=$(jq -r '[.[] | select(.type == "result") | .result // ""] | last // "" | .[0:300]' "$EXEC_FILE" 2>/dev/null | tr '\n' ' ' | sed 's/[ .]*$//' || true)
         fi
         if [ "$refused" != true ]; then
-          echo "::error::Claude failed after it started working: not tried again with the backup account."
+          echo "::error::Claude failed after it started working: not tried again on the plan."
           exit 1
         fi
-        if [ "$HAS_BACKUP" != true ]; then
-          echo "::error::The Claude account was refused${said:+ ($said)} and no backup token is set (CLAUDE_CODE_OAUTH_TOKEN_BACKUP)."
-          exit 1
-        fi
-        echo "::warning::The first Claude account was refused${said:+ ($said)}: running on the backup account. Renew CLAUDE_CODE_OAUTH_TOKEN."
+        echo "::warning::The API key was refused${said:+ ($said)}: running on the Claude plan. If the monthly credits have ended for good, delete ANTHROPIC_API_KEY."
         {
           echo "> [!WARNING]"
-          echo "> The first Claude account was refused${said:+ ($said)}. This run used the backup account. Renew \`CLAUDE_CODE_OAUTH_TOKEN\`."
+          echo "> The API key was refused${said:+ ($said)}. This run used the Claude plan. If the monthly credits have ended for good, delete \`ANTHROPIC_API_KEY\`."
           echo
         } >> "$GITHUB_STEP_SUMMARY"
-        echo "retry=true" >> "$GITHUB_OUTPUT"
 
-    - name: Claude, on the backup account
-      id: backup
-      if: steps.refused.outputs.retry == 'true'
+    - name: Claude, on the plan
+      id: plan
+      if: steps.credits.outcome != 'success'
       uses: anthropics/claude-code-action@v1
       with:
-        claude_code_oauth_token: ${{ inputs.claude_code_oauth_token_backup }}
+        claude_code_oauth_token: ${{ inputs.claude_code_oauth_token }}
         github_token: ${{ inputs.github_token }}
         claude_args: ${{ inputs.claude_args }}
         prompt: ${{ inputs.prompt }}

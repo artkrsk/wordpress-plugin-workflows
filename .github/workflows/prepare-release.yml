@@ -78,8 +78,11 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: Claude Code OAuth token (claude setup-token)
         required: true
+      ANTHROPIC_API_KEY:
+        description: API key whose credits pay for Claude first; the OAuth token's plan runs it when the key is missing or refused
+        required: false
       CLAUDE_CODE_OAUTH_TOKEN_BACKUP:
-        description: A second account's token, tried when the first account is refused before Claude does anything
+        description: No longer used; declared until every caller has stopped passing it
         required: false
       RELEASE_BOT_PRIVATE_KEY:
         description: Private key of the release GitHub App (not needed for dry_run)
@@ -286,8 +289,8 @@ jobs:
         if: steps.detect.outputs.mode != 'skip'
         uses: artkrsk/wordpress-plugin-workflows/actions/claude@main
         with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_code_oauth_token_backup: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_BACKUP }}
           # Read-only token: Claude never writes to GitHub, the shell steps below do.
           github_token: ${{ github.token }}
           claude_args: >-
