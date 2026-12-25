@@ -351,7 +351,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     # First run on a fresh runner downloads WP + plugin zips, builds arm64
     # images, and sparse-clones the core PHPUnit suite. On the Pi the job also
-    # waits for a host job slot inside "Set up runner" (scripts/ci-job-slot.sh),
+    # waits for a host job slot inside "Set up runner",
     # and that wait counts against this timeout.
     timeout-minutes: 120
     steps:
