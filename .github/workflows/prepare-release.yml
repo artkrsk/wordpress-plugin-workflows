@@ -325,6 +325,10 @@ jobs:
             3. Entry rules (checked by tooling):
                - Every line is "* added: ...", "* improved: ...", "* fixed: ..." or "* security: ...",
                  lowercase prefix, one sentence, ending with a period.
+               - A line has at most 90 characters, prefix included, which is one line on the plugin's
+                 WordPress.org page (about 700px). Say one thing in it, in fewer words, and give a second
+                 thing a line of its own. Tooling does not check this: count. Go over only where shorter
+                 wording would lose the meaning. Older entries may be longer; do not match them in that.
                - Group in that order: added, improved, fixed, security.
                - Heading is "= X.Y.Z =" directly under "== Changelog ==", above the previous top entry.
                  No date, even though older headings carry one: the release step adds it.
