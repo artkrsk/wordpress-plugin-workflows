@@ -213,8 +213,22 @@ jobs:
         run: pnpm exec knip
 
       - name: Fallow (advisory)
-        continue-on-error: true
-        run: pnpm exec fallow
+        # Only findings are advisory, and those are exit 1. From 2 up fallow did not
+        # complete the run, a config it cannot read included. pnpm and fallow's npm
+        # launcher exit 1 as well when fallow cannot start, so that is checked first.
+        run: |
+          if ! pnpm exec fallow --version; then
+            echo "::error title=Fallow could not start::Its findings are advisory, but it has to run. The reason is in the log of this step."
+            exit 1
+          fi
+          CODE=0
+          pnpm exec fallow || CODE=$?
+          if [ "$CODE" -eq 1 ]; then
+            echo "::warning title=Fallow has findings::They are advisory and do not fail this check. The list is in the log of this step."
+          elif [ "$CODE" -ne 0 ]; then
+            echo "::error title=Fallow could not complete its run (exit $CODE)::Its findings are advisory, but it has to run. Most often it cannot read its config: the reason is in the log of this step."
+            exit "$CODE"
+          fi
 
       - name: Composer audit
         # Per-CVE documented ignores live in composer.json (config.audit.ignore) —
